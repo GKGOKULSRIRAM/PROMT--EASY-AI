@@ -1,0 +1,102 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<style>body{margin:0}</style>
+</head>
+<body>
+<title>Prompt Part Studio</title>
+<meta name="claude:search" content="A prompt builder for images, video, code, 3D scenes and writing. Type an idea, get a detailed prompt split into parts, and change one part without touching the others. Lock, undo and copy.">
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600&family=Space+Grotesk:wght@600&display=swap">
+<style>
+/* layout: one column: idea, then editable parts, then the finished prompt */
+:root{--bg:#eef1f6;--card:#fff;--fg:#152036;--mute:#566179;--line:#cfd6e4;--accent:#2546c8;--on:#fff}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#101522;--card:#1a2133;--fg:#e8ecf6;--mute:#a3adc4;--line:#323c55;--accent:#93a9ff;--on:#101522;color-scheme:dark}}
+:root[data-theme="dark"]{--bg:#101522;--card:#1a2133;--fg:#e8ecf6;--mute:#a3adc4;--line:#323c55;--accent:#93a9ff;--on:#101522;color-scheme:dark}
+body{background:var(--bg);color:var(--fg);font:15px/1.5 Inter,system-ui,sans-serif}
+main{max-width:720px;margin:auto;padding-block:20px 40px;padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px));display:grid;gap:14px}
+main>*{min-width:0}
+h1,h2{font-family:'Space Grotesk',system-ui,sans-serif;margin:0;line-height:1.2}
+h1{font-size:28px}h2{font-size:16px}p{margin:0;color:var(--mute)}
+.row{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+button{font:600 14px Inter,system-ui,sans-serif;padding:9px 14px;border:1px solid var(--line);border-radius:6px;background:var(--card);color:var(--fg);cursor:pointer}
+button.main,button[aria-pressed="true"]{background:var(--accent);border-color:var(--accent);color:var(--on)}
+button:disabled{opacity:.5;cursor:default}
+:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+textarea,input{width:100%;box-sizing:border-box;font:inherit;padding:10px;border:1px solid var(--line);border-radius:6px;background:var(--bg);color:var(--fg)}
+textarea{resize:vertical}
+.part,.out{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:12px;display:grid;gap:8px}
+.part.locked{border-color:var(--accent)}
+.part h2{flex:1}
+.chips button{font-weight:400;font-size:13px;padding:4px 10px;border-radius:99px}
+.edit{display:flex;gap:8px}.edit input{min-width:0;flex:1}
+pre{white-space:pre-wrap;overflow-wrap:anywhere;font-family:inherit;font-size:14px;line-height:1.6;margin:0}
+</style>
+<main>
+<header><h1>Prompt Part Studio</h1><p>Type a simple idea. Change any one part. The others stay the same.</p></header>
+<div class="row" id="types"></div>
+<textarea id="idea" rows="3" aria-label="Your idea" placeholder="Example: a solar EV charging station at night"></textarea>
+<div class="row"><button class="main" id="build">Build my prompt</button><button id="clear">Clear parts</button></div>
+<p id="status" role="status"></p>
+<div id="parts" style="display:grid;gap:10px"></div>
+<section class="out"><div class="row"><h2 style="flex:1">Your prompt</h2><button id="copy">Copy</button></div><pre id="final"></pre></section>
+</main>
+<script>
+const T={
+Image:{Subject:[],Setting:["city street","nature","clean studio"],Style:["photorealistic","3D render","flat illustration","anime"],Camera:["close-up","wide shot","top view","35mm lens"],Lighting:["golden hour","volumetric light rays","neon emissive bloom","soft studio light"],"Materials and reflections":["PBR textures","planar reflections on a wet floor","brushed metal","glass"],"Color grading":["teal and orange","warm film","cool cinematic","natural"],Avoid:["no text","no watermark","no extra fingers"]},
+Video:{Subject:[],Action:["slow walk","time-lapse","object rotates"],Scene:["city at night","forest","workshop"],"Camera movement":["slow dolly in","drone orbit","static tripod","handheld"],Lighting:["volumetric light","emissive bloom","golden hour"],"Color grading":["cinematic teal and orange","warm film","natural"],"Length and format":["5 seconds, 16:9","10 seconds, 9:16"],"Keep consistent":["same character and clothes in every frame","no flicker or warping"]},
+Code:{Goal:[],"Language and platform":["HTML, CSS, JavaScript","Python","Flutter","Arduino C++"],Features:["login","search","dark mode","save data"],Structure:["small separate functions","one file","folders by feature"],Rules:["beginner-friendly comments","handle errors","no paid services"],"Editing rule":["when I ask for a change, return only the changed function"],Output:["full code, then steps to run it"]},
+"3D scene":{Objects:[],Layout:["centered display","wide landscape","indoor room"],Repetition:["procedural instancing for repeated objects"],Materials:["PBR textures","planar reflections","matte plastic","brushed metal"],Lighting:["volumetric light","emissive bloom","sunlight with soft shadows"],"Color grading":["warm","cool cinematic","neutral"],Tool:["Three.js","Blender","Unity"],"Editing rule":["name every object so one can be changed alone"]},
+Writing:{Topic:[],Reader:["student","manager","general public"],Goal:["explain","persuade","request something"],Tone:["friendly","formal","simple English"],Format:["email","short post","report with headings"],Length:["under 100 words","about 300 words"]}};
+const $=id=>document.getElementById(id);
+let type="Image",data={},ai=null,busy=false;
+try{const s=JSON.parse(localStorage.getItem("pps"));if(s&&T[s.type]){type=s.type;data=s.data||{};$("idea").value=s.idea||""}}catch(e){}
+const parts=()=>{data[type]=data[type]||{};for(const k in T[type])data[type][k]=data[type][k]||{v:"",lock:false,old:[]};return data[type]};
+const save=()=>{try{localStorage.setItem("pps",JSON.stringify({type,data,idea:$("idea").value}))}catch(e){}};
+const say=m=>$("status").textContent=m;
+const finalText=()=>Object.entries(parts()).filter(([,p])=>p.v.trim()).map(([k,p])=>k+": "+p.v.trim()).join("\n");
+function output(){$("final").textContent=finalText()||"Your finished prompt appears here.";$("copy").disabled=!finalText();save()}
+function set(p,v){if(v===p.v)return;p.old.push(p.v);if(p.old.length>10)p.old.shift();p.v=v}
+function el(tag,props,...kids){const e=Object.assign(document.createElement(tag),props);e.append(...kids);return e}
+function render(){
+ $("types").replaceChildren(...Object.keys(T).map(n=>el("button",{textContent:n,ariaPressed:String(n===type),disabled:busy,onclick:()=>{type=n;say("");render()}})));
+ $("parts").replaceChildren(...Object.entries(parts()).map(([name,p])=>{
+  const box=el("textarea",{rows:2,value:p.v,disabled:p.lock||busy,ariaLabel:name,placeholder:"Empty",onfocus:()=>box.dataset.b=p.v,oninput:()=>{p.v=box.value;output()},onchange:()=>{p.old.push(box.dataset.b||"");box.dataset.b=p.v;undo.disabled=p.lock}});
+  const lock=el("button",{textContent:p.lock?"Unlock":"Lock",disabled:busy,onclick:()=>{p.lock=!p.lock;render()}});
+  const undo=el("button",{textContent:"Undo",disabled:!p.old.length||p.lock||busy,onclick:()=>{p.v=p.old.pop();render()}});
+  const chips=el("div",{className:"row chips"},...T[type][name].map(c=>el("button",{textContent:"+ "+c,disabled:p.lock||busy,onclick:()=>{if(!p.v.includes(c)){set(p,p.v?p.v+", "+c:c);render()}}})));
+  const kids=[el("div",{className:"row"},el("h2",{textContent:name}),undo,lock),box,chips];
+  if(ai){const ask=el("input",{ariaLabel:"Change "+name,placeholder:"How should this part change?",disabled:p.lock||busy});
+   const go=()=>change(name,ask.value.trim());
+   ask.onkeydown=e=>{if(e.key==="Enter")go()};
+   kids.push(el("div",{className:"edit"},ask,el("button",{textContent:"Change",disabled:p.lock||busy,onclick:go})))}
+  return el("section",{className:"part"+(p.lock?" locked":"")},...kids)}));
+ $("build").disabled=busy;$("clear").disabled=busy;output()}
+function fail(e){say(e&&e.code==="not_granted"?"AI help was not allowed. You can still type and tap the options.":e&&e.code==="rate_limited"?"Usage limit reached. Try again later.":"AI could not answer. Try again.")}
+async function run(msg,job){busy=true;say(msg);render();try{await job();say("Done.")}catch(e){fail(e)}busy=false;render()}
+function change(name,req){
+ if(!req)return say("Type the change you want first.");
+ const p=parts()[name];
+ run("Changing only "+name+"...",async()=>{
+  const r=await ai.json(`Edit ONE part of a ${type} prompt. Part: "${name}". Current text: "${p.v}". Other parts, for context only:\n${finalText()}\nRequested change: ${req}\nReply with only JSON: {"value":"new text for this part"}`);
+  if(typeof r.value!=="string")throw new Error();set(p,r.value)})}
+$("build").onclick=()=>{
+ const idea=$("idea").value.trim(),P=parts(),first=Object.keys(P)[0];
+ if(!idea)return say("Type your idea first.");
+ if(!ai){if(!P[first].lock)set(P[first],idea);render();return say("Idea added. Tap options to add detail.")}
+ const open=Object.keys(P).filter(k=>!P[k].lock);
+ if(!open.length)return say("All parts are locked. Unlock one first.");
+ run("Writing your prompt...",async()=>{
+  const r=await ai.json(`Write a detailed ${type} generation prompt for this idea: "${idea}". Locked parts that must be matched:\n${Object.entries(P).filter(([,p])=>p.lock).map(([k,p])=>k+": "+p.v).join("\n")||"none"}\nReply with only JSON whose keys are exactly ${JSON.stringify(open)} and whose values are short, specific strings.`);
+  open.forEach(k=>{if(typeof r[k]==="string")set(P[k],r[k])})})};
+$("clear").onclick=()=>{Object.values(parts()).forEach(p=>{if(!p.lock)set(p,"")});say("Unlocked parts cleared. Use Undo to bring one back.");render()};
+$("idea").oninput=save;
+$("copy").onclick=async()=>{try{await navigator.clipboard.writeText(finalText());say("Copied.")}catch(e){const r=document.createRange();r.selectNodeContents($("final"));getSelection().removeAllRanges();getSelection().addRange(r);say("Text selected. Copy it from the menu.")}};
+render();
+window.claude?.use?.("sample").then(s=>{ai=s;if(s&&!busy)render()});
+</script>
+
+</body>
+</html>
